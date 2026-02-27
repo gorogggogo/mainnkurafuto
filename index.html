@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Ultimate BrowserCraft</title>
+<style>
+body{margin:0;overflow:hidden;background:black}
+#ui{
+position:fixed;
+top:10px;left:10px;
+color:white;font-family:monospace
+}
+#hotbar{
+position:fixed;
+bottom:20px;left:50%;
+transform:translateX(-50%);
+display:flex;gap:5px;
+}
+.slot{
+width:40px;height:40px;
+border:2px solid white;
+background:#222;
+}
+</style>
+</head>
+<body>
+<div id="ui">BrowserCraft Ultimate</div>
+<div id="hotbar">
+<div class="slot"></div>
+<div class="slot"></div>
+<div class="slot"></div>
+<div class="slot"></div>
+<div class="slot"></div>
+</div>
+
+<script type="module">
+import * as THREE from "https://unpkg.com/three@0.158.0/build/three.module.js";
+import { PointerLockControls } from "https://unpkg.com/three@0.158.0/examples/jsm/controls/PointerLockControls.js";
+
+/* ========================
+   基本セットアップ
+======================== */
+
+const scene=new THREE.Scene();
+scene.fog=new THREE.Fog(0x87ceeb,50,300);
+
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,2000);
+camera.position.y=30;
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const sun=new THREE.DirectionalLight(0xffffff,1);
+scene.add(sun);
+scene.add(new THREE.AmbientLight(0xffffff,0.4));
+
+const controls=new PointerLockControls(camera,document.body);
+document.body.addEventListener("click",()=>controls.lock());
+scene.add(controls.getObject());
+
+/* ========================
+   ワールド生成
+======================== */
+
+const CHUNK=16;
+const RENDER=3;
+const seed=9999;
+const chunks=new Map();
+
+function noise(x,z){
+return Math.sin((x+seed)*0.03)*Math.cos((z-seed)*0.03);
+}
+
+function biome(x,z){
+const n=noise(x*0.5,z*0.5);
+if(n>0.4) return "desert";
+if(n<-0.4) return "snow";
+return "plains";
+}
+
+function heightGen(x,z){
+return Math.floor(noise(x,z)*8+10);
+}
+
+function generateTree(x,y,z){
+const trunk=new THREE.Mesh(
+new THREE.BoxGeometry(1,3,1),
+new THREE.MeshLambertMaterial({color:0x8B4513})
+);
+trunk.position.set(x,y+1,z);
+scene.add(trunk);
+
+for(let dx=-2;dx<=2;dx++){
+for(let dz=-2;dz<=2;dz++){
+const leaf=new THREE.Mesh(
+new THREE.BoxGeometry(1,1,1),
+new THREE.MeshLambertMaterial({color:0x228B22})
+);
+leaf.position.set(x+dx,y+3,z+dz);
+scene.add(leaf);
+}
+}
+}
+
+function generateChunk(cx,cz){
+const group=new THREE.Group();
+
+for(let x=0;x<CHUNK;x++){
+for(let z=0;z<CHUNK;z++){
+const wx=cx*CHUNK+x;
+const wz=cz*CHUNK+z;
+
+const h=heightGen(wx,wz);
+const b=biome(wx,wz);
+
+for(let y=0;y<=h;y++){
+let color=0x8B4513;
+if(y===h){
+if(b==="desert") color=0xEEDC82;
+else if(b==="snow") color=0xffffff;
+else color=0x55aa55;
+}
+
+const cube=new THREE.Mesh(
+new THREE.BoxGeometry(1,1,1),
+new THREE.MeshLambertMaterial({color})
+);
+cube.position.set(wx,y,wz);
+group.add(cube);
+}
+
+if(Math.random()<0.02 && b==="plains"){
+generateTree(wx,h,wz);
+}
+}
+}
+
+scene.add(group);
+chunks.set(`${cx},${cz}`,group);
+}
+
+function updateChunks(){
+const px=Math.floor(camera.position.x/CHUNK);
+const pz=Math.floor(camera.position.z/CHUNK);
+
+for(let x=-RENDER;x<=RENDER;x++){
+for(let z=-RENDER;z<=RENDER;z++){
+const key=`${px+x},${pz+z}`;
+if(!chunks.has(key)) generateChunk(px+x,pz+z);
+}
+}
+}
+
+/* ========================
+   昼夜 + 雨
+======================== */
+
+let time=0;
+let rain=[];
+
+function updateEnvironment(delta){
+time+=delta;
+
+const t=(Math.sin(time*0.05)+1)/2;
+sun.intensity=t*1.2;
+scene.background=new THREE.Color().setHSL(0.6,0.6,t);
+
+if(Math.random()<0.02){
+const drop=new THREE.Mesh(
+new THREE.BoxGeometry(0.1,0.5,0.1),
+new THREE.MeshBasicMaterial({color:0x3399ff})
+);
+drop.position.set(
+camera.position.x+Math.random()*50-25,
+50,
+camera.position.z+Math.random()*50-25
+);
+scene.add(drop);
+rain.push(drop);
+}
+
+rain.forEach(d=>{
+d.position.y-=50*delta;
+if(d.position.y<0){
+scene.remove(d);
+}
+});
+}
+
+/* ========================
+   ゾンビ + クリーパー
+======================== */
+
+const mobs=[];
+
+function spawnMob(){
+const type=Math.random()<0.7?"zombie":"creeper";
+const color=type==="zombie"?0x00aa00:0x00ff00;
+
+const m=new THREE.Mesh(
+new THREE.BoxGeometry(1,2,1),
+new THREE.MeshLambertMaterial({color})
+);
+m.type=type;
+m.position.set(
+camera.position.x+Math.random()*60-30,
+20,
+camera.position.z+Math.random()*60-30
+);
+scene.add(m);
+mobs.push(m);
+}
+setInterval(spawnMob,4000);
+
+function updateMobs(delta){
+mobs.forEach(m=>{
+const dir=new THREE.Vector3()
+.subVectors(camera.position,m.position)
+.normalize();
+m.position.add(dir.multiplyScalar(4*delta));
+
+if(m.type==="creeper" &&
+m.position.distanceTo(camera.position)<3){
+alert("BOOM");
+location.reload();
+}
+});
+}
+
+/* ========================
+   ループ
+======================== */
+
+const clock=new THREE.Clock();
+
+function animate(){
+requestAnimationFrame(animate);
+const delta=clock.getDelta();
+updateChunks();
+updateEnvironment(delta);
+updateMobs(delta);
+renderer.render(scene,camera);
+}
+animate();
+
+</script>
+</body>
+</html>
